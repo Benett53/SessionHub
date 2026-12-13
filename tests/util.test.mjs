@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { localFileName, pasteLineCount, pasteSafe } from "../src/util.ts";
+import { localFileName, pasteLineCount, pasteSafe, remoteLinkTarget } from "../src/util.ts";
 
 test("pasted lines are counted for every kind of line end", () => {
   assert.equal(pasteLineCount("one"), 1);
@@ -26,4 +26,21 @@ test("remote names stay inside the download folder", () => {
   assert.equal(localFileName("a:b", true), "a_b");
   assert.equal(localFileName("NUL.txt", true), "_NUL.txt");
   assert.equal(localFileName("report.pdf", true), "report.pdf");
+});
+
+test("only plain web addresses are opened from server hyperlinks", () => {
+  assert.equal(remoteLinkTarget("https://example.com/a?b=1#c"), "https://example.com/a?b=1#c");
+  assert.equal(remoteLinkTarget("HTTP://Example.com"), "http://example.com/");
+  for (const uri of ["file:///etc/passwd", "javascript:alert(1)", "ssh://host", "mailto:a@b.c", "example.com", "//example.com", ""]) {
+    assert.equal(remoteLinkTarget(uri), null, uri);
+  }
+  assert.equal(remoteLinkTarget("https://example.com@other.host/"), null);
+  assert.equal(remoteLinkTarget("https://:secret@other.host/"), null);
+});
+
+test("the shown link target hides no look-alike or control characters", () => {
+  // Cyrillic "a" in the domain.
+  assert.match(remoteLinkTarget("https://ex\u0430mple.com/"), /^https:\/\/xn--/);
+  assert.equal(remoteLinkTarget("https://example.com/\u202egpj.exe"), "https://example.com/%E2%80%AEgpj.exe");
+  assert.equal(remoteLinkTarget("https://example.com/a\r\nb c"), "https://example.com/ab%20c");
 });

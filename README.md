@@ -74,6 +74,7 @@ The updater installs the same kind of package SessionHub came from: the setup or
 | `Ctrl+Tab` | Next tab |
 | `Ctrl+Shift+C` / `V` | Copy / paste |
 | `Ctrl+Shift+F` | Find in terminal |
+| `Ctrl`+click | Open a web link in the terminal (links set by the server ask first) |
 | `Ctrl+Shift+B` | Show/hide connections panel |
 | `F2` / `Del` | Edit / delete selected item |
 

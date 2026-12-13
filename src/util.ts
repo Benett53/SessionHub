@@ -72,3 +72,23 @@ export function pasteLines(text: string, count: number): string[] {
 export function pasteSafe(text: string): string {
   return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
 }
+
+/**
+ * The address to open for a hyperlink the server sent (OSC 8), or null.
+ *
+ * The text on screen says nothing about where such a link leads, so only web
+ * addresses pass, without a user name ("https://example.com@other.host").
+ * The result is the normalized form: look-alike domains show as punycode and
+ * invisible or right-to-left characters as percent escapes. It is both what
+ * the user is shown and what gets opened.
+ */
+export function remoteLinkTarget(uri: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(uri);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  return url.username || url.password ? null : url.href;
+}

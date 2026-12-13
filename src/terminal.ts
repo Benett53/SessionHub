@@ -19,7 +19,7 @@ import { state } from "./state";
 import { nextTabKey, type Tab, type TabHost, type TabStatus } from "./tab";
 import { schemeById } from "./themes";
 import { confirmDialog, contextMenu, h, toast, SEP, type MenuItem } from "./ui";
-import { pasteLineCount, pasteLines, pasteSafe } from "./util";
+import { pasteLineCount, pasteLines, pasteSafe, remoteLinkTarget } from "./util";
 
 /** Effective terminal colors for a session (session scheme > global > app theme). */
 export function schemeFor(session: Session | null) {
@@ -97,6 +97,13 @@ export class TerminalTab implements Tab {
       drawBoldTextInBrightColors: true,
       minimumContrastRatio: 1,
       smoothScrollDuration: 0,
+      // OSC 8 hyperlinks. Without this, xterm.js opens them with its own
+      // confirm() and window.open().
+      linkHandler: {
+        activate: (ev, uri) => {
+          if (ev.button === 0 && (ev.ctrlKey || ev.metaKey)) void this.openRemoteLink(uri);
+        },
+      },
     });
     this.el.style.setProperty("--term-bg", String(schemeFor(session).theme.background));
     this.term.loadAddon(this.fit);
@@ -536,6 +543,17 @@ export class TerminalTab implements Tab {
       if (!ok) return;
     }
     this.term.paste(text);
+  }
+
+  /** Ctrl+click on a hyperlink from the server: show the target, then open it. */
+  private async openRemoteLink(uri: string) {
+    const target = remoteLinkTarget(uri);
+    if (!target) {
+      toast(t("This link is not a plain web address and was not opened."), "error");
+      return;
+    }
+    const ok = await confirmDialog(t("Open link?"), `${t("The server set this link. Check the address before opening it.")}\n\n${target}`, t("Open"));
+    if (ok) openUrl(target).catch((e) => toast(errorText(e), "error"));
   }
 
   sizeText() {
