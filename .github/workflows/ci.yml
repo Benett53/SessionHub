@@ -31,7 +31,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev openssh-server
 
       - uses: actions/setup-node@v4
         with:
@@ -51,6 +51,10 @@ jobs:
           npm ci
           npm run build
 
+      - name: Frontend tests
+        if: runner.os == 'Linux'
+        run: npm test
+
       - name: rustfmt
         if: runner.os == 'Linux'
         working-directory: src-tauri
@@ -63,3 +67,9 @@ jobs:
       - name: Unit tests
         working-directory: src-tauri
         run: cargo test
+
+      # Ignored by default: they start the system's sshd on 127.0.0.1.
+      - name: SSH tests against sshd
+        if: runner.os == 'Linux'
+        working-directory: src-tauri
+        run: cargo test -- --ignored sshd_
