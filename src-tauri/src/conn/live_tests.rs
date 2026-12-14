@@ -809,7 +809,8 @@ mod sshd {
                     "Port {port}\nListenAddress 127.0.0.1\nHostKey {dir}/host_key\nPidFile {dir}/sshd.pid\n\
                      AuthorizedKeysFile {dir}/authorized_keys\nStrictModes no\nUsePAM no\n\
                      PasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\n\
-                     AllowTcpForwarding yes\nSubsystem sftp internal-sftp\nLogLevel ERROR\n",
+                     AllowTcpForwarding yes\nSubsystem sftp internal-sftp\nLogLevel ERROR\n\
+                     SetEnv fish_features=no-query-term\n",
                     port = self.port,
                     dir = self.dir.display(),
                 ),
