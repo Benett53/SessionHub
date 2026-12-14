@@ -1127,7 +1127,9 @@ mod sshd {
             conn.upload(&local.join("data.bin"), &remote_path("keep.link"), "t6", &quiet)
                 .await
                 .unwrap();
-            assert!(std::fs::symlink_metadata(remote.join("keep.link")).unwrap().is_symlink());
+            assert!(std::fs::symlink_metadata(remote.join("keep.link"))
+                .unwrap()
+                .is_symlink());
             assert_eq!(std::fs::read(remote.join("keep.bin")).unwrap(), data);
             let mode = std::fs::metadata(remote.join("keep.bin")).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o750);

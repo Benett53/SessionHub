@@ -336,7 +336,11 @@ impl SftpConn {
                         .read_link(path.clone())
                         .await
                         .map_err(|e| anyhow!("{path}: {e}"))?;
-                    path = if to.starts_with('/') { to } else { join(parent(&path), &to) };
+                    path = if to.starts_with('/') {
+                        to
+                    } else {
+                        join(parent(&path), &to)
+                    };
                 }
                 Ok(meta) => {
                     if meta.is_dir() {

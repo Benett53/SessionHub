@@ -56,7 +56,9 @@ fn merge(store: &mut SessionStore, mut folders: Vec<Folder>, sessions: Vec<Sessi
             *jump = Some(id.clone());
         }
     };
-    store.sessions[first_new..].iter_mut().for_each(|s| relink(&mut s.jump_host));
+    store.sessions[first_new..]
+        .iter_mut()
+        .for_each(|s| relink(&mut s.jump_host));
     folders.iter_mut().for_each(|f| relink(&mut f.jump_host));
     // Only keep folders that (transitively) contain something new.
     let tree = SessionStore {
@@ -518,10 +520,14 @@ pub fn import_json(store: &mut SessionStore, path: &Path) -> Result<ImportReport
 
 /// The color if it is a plain `#rgb`/`#rrggbb` value, else none.
 fn hex_color(color: &str) -> String {
-    let plain = color.strip_prefix('#').is_some_and(|hex| {
-        matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
-    });
-    if plain { color.to_string() } else { String::new() }
+    let plain = color
+        .strip_prefix('#')
+        .is_some_and(|hex| matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit()));
+    if plain {
+        color.to_string()
+    } else {
+        String::new()
+    }
 }
 
 /// Whether opening the session runs something chosen by the session on this
