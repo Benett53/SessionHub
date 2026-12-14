@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.1 — 2026-12-14
+
 - The host key question has no default button any more: the focus is on "Cancel", so an `Enter` typed while it appears does not accept the key.
 - SFTP uploads go to a temporary file first. A cancelled or failed upload no longer deletes or truncates an existing file, links stay links and permissions are kept. The folder has to be writable, and a new file replaces the old one (hard links are not updated).
 - SFTP: an error reported when an uploaded file is closed is shown. Two downloads with the same base name no longer share a temporary file.
