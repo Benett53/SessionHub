@@ -1110,6 +1110,43 @@ mod sshd {
             .collect();
         assert_eq!(left, [] as [String; 0]);
 
+        // A cancelled upload leaves the file it was going to replace.
+        std::fs::write(remote.join("keep.bin"), b"previous").unwrap();
+        let error = conn
+            .upload(&big, &remote_path("keep.bin"), "t5", &cancel_on_progress("t5"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "cancelled");
+        assert_eq!(std::fs::read(remote.join("keep.bin")).unwrap(), b"previous");
+
+        // Replacing keeps the permissions, and a link stays a link.
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(remote.join("keep.bin"), std::fs::Permissions::from_mode(0o750)).unwrap();
+            std::os::unix::fs::symlink("keep.bin", remote.join("keep.link")).unwrap();
+            conn.upload(&local.join("data.bin"), &remote_path("keep.link"), "t6", &quiet)
+                .await
+                .unwrap();
+            assert!(std::fs::symlink_metadata(remote.join("keep.link")).unwrap().is_symlink());
+            assert_eq!(std::fs::read(remote.join("keep.bin")).unwrap(), data);
+            let mode = std::fs::metadata(remote.join("keep.bin")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o750);
+        }
+
+        // A folder is not replaced by a file.
+        assert!(conn
+            .upload(&local.join("data.bin"), &remote_path("folder"), "t7", &quiet)
+            .await
+            .is_err());
+        assert!(remote.join("folder").is_dir());
+        // No partial or set-aside files are left behind.
+        let left: Vec<String> = std::fs::read_dir(&remote)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(".sessionhub"))
+            .collect();
+        assert_eq!(left, [] as [String; 0]);
+
         // Deleting a tree removes links, not what they point to.
         let outside = home.dir.join("outside");
         std::fs::create_dir_all(outside.join("sub")).unwrap();

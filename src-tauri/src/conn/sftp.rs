@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;
 use russh::client::Handle;
+use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -113,6 +115,20 @@ fn mode_string(perm: Option<u32>, is_dir: bool, is_link: bool) -> String {
         s.push(if b & 1 != 0 { 'x' } else { '-' });
     }
     s
+}
+
+/// The directory of a remote path.
+fn parent(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(0) => "/",
+        Some(i) => &path[..i],
+        None => ".",
+    }
+}
+
+/// A name for a partial or set-aside file that collides with nothing.
+fn unique_name(kind: &str) -> String {
+    format!(".sessionhub-{kind}-{}", uuid::Uuid::new_v4().simple())
 }
 
 /// Join a remote directory and a name with `/` (SFTP paths are always POSIX).
@@ -246,7 +262,8 @@ impl SftpConn {
             let mut src = self.sftp.open(remote).await.map_err(|e| anyhow!("{remote}: {e}"))?;
             // Write to a temp file first: an aborted download never leaves a
             // truncated file under the real name.
-            let tmp = local.with_extension("sessionhub-part");
+            // The name is unique: `a.txt` and `a.pdf` may arrive at the same time.
+            let tmp = local.with_file_name(format!("{}.part", unique_name("download")));
             let mut dst = tokio::fs::File::create(&tmp)
                 .await
                 .with_context(|| format!("cannot write {}", tmp.display()))?;
@@ -267,6 +284,8 @@ impl SftpConn {
         result
     }
 
+    /// Upload under a temporary name, then put the file in place: a cancelled
+    /// or broken upload leaves an existing file as it was.
     pub async fn upload(&self, local: &Path, remote: &str, transfer: &str, progress: &Channel<Progress>) -> Result<()> {
         let cancelled = self.register(transfer);
         let result = async {
@@ -274,17 +293,100 @@ impl SftpConn {
                 .await
                 .with_context(|| format!("cannot read {}", local.display()))?;
             let total = src.metadata().await.map(|m| m.len()).unwrap_or(0);
-            let mut dst = self.sftp.create(remote).await.map_err(|e| anyhow!("{remote}: {e}"))?;
-            let r = copy_with_progress(&mut src, &mut dst, total, &cancelled, progress).await;
-            let _ = dst.shutdown().await;
-            if r.is_err() {
-                let _ = self.sftp.remove_file(remote).await;
+            let (target, old) = self.upload_target(remote).await?;
+            let tmp = join(parent(&target), &format!("{}.part", unique_name("upload")));
+            // Replacing a file: nobody else may read the data before the
+            // permissions of the old file are on the new one.
+            let attributes = FileAttributes {
+                permissions: old.is_some().then_some(0o600),
+                ..FileAttributes::default()
+            };
+            let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;
+            let mut dst = self
+                .sftp
+                .open_with_flags_and_attributes(tmp.clone(), flags, attributes)
+                .await
+                .map_err(|e| anyhow!("{tmp}: {e}"))?;
+            let copied = copy_with_progress(&mut src, &mut dst, total, &cancelled, progress).await;
+            // The server may only report a failed write when the file is closed.
+            let closed = dst.shutdown().await.context("write failed");
+            match copied.and(closed) {
+                Ok(()) => self.put_in_place(&tmp, &target, old.as_ref()).await,
+                Err(e) => {
+                    let _ = self.sftp.remove_file(tmp).await;
+                    Err(e)
+                }
             }
-            r
         }
         .await;
         self.cancel.lock().remove(transfer);
         result
+    }
+
+    /// Where an upload to `remote` ends up: links are followed, so that the
+    /// link stays and the file it points to is replaced. Also returns the
+    /// attributes of the file that is there now.
+    async fn upload_target(&self, remote: &str) -> Result<(String, Option<FileAttributes>)> {
+        let mut path = remote.to_string();
+        for _ in 0..16 {
+            match self.sftp.symlink_metadata(path.clone()).await {
+                Ok(meta) if meta.is_symlink() => {
+                    let to = self
+                        .sftp
+                        .read_link(path.clone())
+                        .await
+                        .map_err(|e| anyhow!("{path}: {e}"))?;
+                    path = if to.starts_with('/') { to } else { join(parent(&path), &to) };
+                }
+                Ok(meta) => {
+                    if meta.is_dir() {
+                        bail!("{path}: is a directory");
+                    }
+                    return Ok((path, Some(meta)));
+                }
+                Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => return Ok((path, None)),
+                Err(e) => bail!("{path}: {e}"),
+            }
+        }
+        bail!("{remote}: too many symbolic links")
+    }
+
+    /// Move the finished upload `tmp` to `target`.
+    async fn put_in_place(&self, tmp: &str, target: &str, old: Option<&FileAttributes>) -> Result<()> {
+        if let Some(old) = old {
+            // As far as the server allows it: the new file looks like the old
+            // one. Changing the owner usually needs root.
+            let owner = FileAttributes {
+                uid: old.uid,
+                gid: old.gid,
+                ..FileAttributes::default()
+            };
+            let _ = self.sftp.set_metadata(tmp, owner).await;
+            let mode = FileAttributes {
+                permissions: old.permissions.map(|p| p & 0o7777),
+                ..FileAttributes::default()
+            };
+            let _ = self.sftp.set_metadata(tmp, mode).await;
+        }
+        let Err(first) = self.sftp.rename(tmp, target).await else {
+            return Ok(());
+        };
+        // SFTP's rename does not replace a file: move the old one aside and
+        // keep it until the new one has its name.
+        let backup = join(parent(target), &format!("{}.bak", unique_name("replaced")));
+        if old.is_none() || self.sftp.rename(target, backup.clone()).await.is_err() {
+            let _ = self.sftp.remove_file(tmp).await;
+            bail!("{target}: {first}");
+        }
+        if let Err(e) = self.sftp.rename(tmp, target).await {
+            if self.sftp.rename(backup.clone(), target).await.is_err() {
+                bail!("{target}: {e} - the previous file is now {backup}, the uploaded one {tmp}");
+            }
+            let _ = self.sftp.remove_file(tmp).await;
+            bail!("{target}: {e}");
+        }
+        let _ = self.sftp.remove_file(backup).await;
+        Ok(())
     }
 }
 
@@ -337,5 +439,8 @@ mod tests {
         assert_eq!(mode_string(None, false, false), "");
         assert_eq!(join("/", "etc"), "/etc");
         assert_eq!(join("/home/u", "x"), "/home/u/x");
+        assert_eq!(parent("/home/u/x"), "/home/u");
+        assert_eq!(parent("/x"), "/");
+        assert_eq!(parent("x"), ".");
     }
 }

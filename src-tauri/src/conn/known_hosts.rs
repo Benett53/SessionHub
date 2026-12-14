@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use data_encoding::BASE64;
 use hmac::{Hmac, Mac};
+use parking_lot::Mutex;
 use russh::keys::{parse_public_key_base64, Algorithm, PublicKey};
 use sha1::Sha1;
 
@@ -175,10 +176,28 @@ fn is_plain_host(host: &str) -> bool {
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, ',' | '*' | '?' | '!' | '[' | ']'))
 }
 
+/// The file a path stands for. Writing goes there, so that a `known_hosts`
+/// which is a link (to a dotfiles folder, say) stays one.
+fn link_target(path: &Path) -> Result<PathBuf> {
+    let mut path = path.to_path_buf();
+    for _ in 0..16 {
+        let Ok(to) = fs::read_link(&path) else {
+            return Ok(path);
+        };
+        // `join` keeps an absolute target as it is.
+        path = path.parent().context("invalid path")?.join(to);
+    }
+    anyhow::bail!("{}: too many symbolic links", path.display())
+}
+
 /// Record `key` for `host`, removing every other key recorded for it.
 pub fn learn(path: &Path, host: &str, port: u16, key: &PublicKey) -> Result<()> {
     anyhow::ensure!(is_plain_host(host), "'{host}' cannot be recorded as a host name");
     let pattern = host_pattern(host, port);
+    // Two tabs may record a key at the same time: one after the other, or one
+    // of the entries gets lost.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock();
     // Only a missing file starts empty. If the file cannot be read for any
     // other reason, replacing it would lose every recorded host.
     let existing = match fs::read(path) {
@@ -215,6 +234,10 @@ pub fn learn(path: &Path, host: &str, port: u16, key: &PublicKey) -> Result<()> 
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
         }
+    }
+    let path = &link_target(path)?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("sessionhub-tmp");
     {
@@ -364,6 +387,41 @@ mod tests {
             learn(&path, host, 2222, &key(2)).unwrap();
             assert_eq!(check(&path, host, 2222, &key(2)), HostKeyStatus::Known);
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_stays_a_link() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!("sh-kh-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join("ssh")).unwrap();
+        fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let path = dir.join("ssh").join("known_hosts");
+        let real = dir.join("dotfiles").join("known_hosts");
+        // A relative link whose target does not exist yet.
+        symlink("../dotfiles/known_hosts", &path).unwrap();
+
+        learn(&path, "srv", 22, &key(1)).unwrap();
+        learn(&path, "other", 22, &key(2)).unwrap();
+        assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+        assert_eq!(check(&real, "srv", 22, &key(1)), HostKeyStatus::Known);
+        assert_eq!(check(&real, "other", 22, &key(2)), HostKeyStatus::Known);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keys_recorded_at_the_same_time_are_all_kept() {
+        let dir = std::env::temp_dir().join(format!("sh-kh-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("known_hosts");
+        std::thread::scope(|scope| {
+            for i in 0..8u8 {
+                let path = &path;
+                scope.spawn(move || learn(path, &format!("srv{i}"), 22, &key(i)).unwrap());
+            }
+        });
+        assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 8);
         fs::remove_dir_all(dir).unwrap();
     }
 

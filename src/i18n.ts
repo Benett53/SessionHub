@@ -64,6 +64,11 @@ const DE_BACKEND: [RegExp, string][] = [
   [/^only available for connected SSH sessions$/, "Nur für verbundene SSH-Sitzungen verfügbar"],
   [/^the key comment contains characters (.*)$/, "Der Schlüsselkommentar enthält Zeichen, die nicht sicher installiert werden können - Kommentar ändern"],
   [/^no serial port configured$/, "Kein serieller Port konfiguriert"],
+  [/^Passwords are encrypted by mRemoteNG and were not imported\.$/, "Passwörter sind von mRemoteNG verschlüsselt und wurden nicht importiert."],
+  [/^'(.+)': PuTTY key \(\.ppk\) - convert it with (.+) or load it into an agent$/, "'$1': PuTTY-Schlüssel (.ppk) - mit $2 umwandeln oder in einen Agenten laden"],
+  [/^'(.+)': ProxyJump '(.+)' could not be mapped$/, "'$1': ProxyJump '$2' konnte nicht zugeordnet werden"],
+  [/^Check before connecting: (.+) and (\d+) more start a local program, pass arguments to an external viewer or forward a port to other computers\.$/, "Vor dem Verbinden prüfen: $1 und $2 weitere starten ein lokales Programm, übergeben Argumente an einen externen Viewer oder leiten einen Port an andere Rechner weiter."],
+  [/^Check before connecting: (.+) start a local program, pass arguments to an external viewer or forward a port to other computers\.$/, "Vor dem Verbinden prüfen: $1 starten ein lokales Programm, übergeben Argumente an einen externen Viewer oder leiten einen Port an andere Rechner weiter."],
 ];
 
 const DE: Record<string, string> = {

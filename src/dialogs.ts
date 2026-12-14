@@ -20,7 +20,7 @@ import {
   type UpdateView,
 } from "./api";
 import { FAMILIES } from "./commands";
-import { t } from "./i18n";
+import { t, tb } from "./i18n";
 import { icon, protocolIcon, type IconName } from "./icons";
 import { keyManager } from "./keys";
 import { notify } from "./notifications";
@@ -732,7 +732,7 @@ function reportText(r: ImportReport) {
   const lines = [t("{0} sessions and {1} folders imported.", String(r.sessions), String(r.folders))];
   if (r.duplicates) lines.push(t("{0} already existing sessions skipped.", String(r.duplicates)));
   if (r.skipped) lines.push(t("{0} entries with unsupported protocols skipped.", String(r.skipped)));
-  if (r.warnings.length) lines.push("", ...r.warnings.slice(0, 15));
+  if (r.warnings.length) lines.push("", ...r.warnings.slice(0, 15).map(tb));
   if (r.warnings.length > 15) lines.push(`... (+${r.warnings.length - 15})`);
   return lines.join("\n");
 }

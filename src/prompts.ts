@@ -35,6 +35,8 @@ export async function hostKeyPrompt(ev: HostKeyEvent, tabTitle: string): Promise
     ),
     h("p", { class: "muted" }, t("Compare the fingerprint with the one shown by the server administrator.")),
   ];
+  // No default button: an Enter typed while the dialog appears must not
+  // accept the key. The focus goes to the first button, "Cancel".
   const answer = await modal<"cancel" | "once" | "always">({
     title: `${tabTitle} - ${ev.changed ? t("Host key changed") : t("Unknown host key")}`,
     body,
@@ -44,7 +46,6 @@ export async function hostKeyPrompt(ev: HostKeyEvent, tabTitle: string): Promise
       {
         label: ev.changed ? t("Replace key and connect") : t("Accept and save"),
         value: "always",
-        primary: !ev.changed,
         danger: ev.changed,
       },
     ],

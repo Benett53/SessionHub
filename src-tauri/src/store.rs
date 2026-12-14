@@ -97,7 +97,7 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let data = serde_json::to_vec_pretty(value)?;
     let tmp = path.with_extension("json.tmp");
     {
-        let mut f = fs::File::create(&tmp).with_context(|| format!("writing {}", tmp.display()))?;
+        let mut f = create_private(&tmp).with_context(|| format!("writing {}", tmp.display()))?;
         f.write_all(&data)?;
         f.sync_all()?;
     }
@@ -105,18 +105,25 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         let _ = fs::copy(path, backup_path(path));
     }
     fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
-    restrict_permissions(path);
     Ok(())
 }
 
-#[cfg(unix)]
-fn restrict_permissions(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+/// Create (or empty) a file that only the user can read, before anything is
+/// written to it.
+fn create_private(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path)?;
+    // The mode above does not apply to a file left over from an earlier run.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
+    Ok(file)
 }
-
-#[cfg(not(unix))]
-fn restrict_permissions(_path: &Path) {}
 
 #[cfg(test)]
 mod tests {
@@ -141,6 +148,28 @@ mod tests {
         fs::write(&file, b"{ not json").unwrap();
         let loaded: SessionStore = load_json(&file).unwrap();
         assert_eq!(loaded.sessions[0].name, "first");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_are_private_from_the_start() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("sessionhub-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+
+        let fresh = dir.join("fresh.json.tmp");
+        create_private(&fresh).unwrap();
+        assert_eq!(mode(&fresh), 0o600);
+
+        // Left over from a version that used the default permissions.
+        let stale = dir.join("sessions.json.tmp");
+        fs::write(&stale, b"old").unwrap();
+        fs::set_permissions(&stale, fs::Permissions::from_mode(0o644)).unwrap();
+        save_json(&dir.join("sessions.json"), &SessionStore::default()).unwrap();
+        assert_eq!(mode(&dir.join("sessions.json")), 0o600);
         fs::remove_dir_all(dir).unwrap();
     }
 

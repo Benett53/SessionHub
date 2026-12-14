@@ -24,8 +24,9 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-fn is_duplicate(store: &SessionStore, s: &Session) -> bool {
-    store.sessions.iter().any(|e| {
+/// The session already in the store that `s` would be a copy of.
+fn duplicate_of<'a>(store: &'a SessionStore, s: &Session) -> Option<&'a Session> {
+    store.sessions.iter().find(|e| {
         e.protocol == s.protocol
             && e.name == s.name
             && e.host.eq_ignore_ascii_case(&s.host)
@@ -36,15 +37,27 @@ fn is_duplicate(store: &SessionStore, s: &Session) -> bool {
 }
 
 /// Adds sessions/folders, skipping sessions that already exist.
-fn merge(store: &mut SessionStore, folders: Vec<Folder>, sessions: Vec<Session>, report: &mut ImportReport) {
+fn merge(store: &mut SessionStore, mut folders: Vec<Folder>, sessions: Vec<Session>, report: &mut ImportReport) {
+    // Ids of skipped sessions, and the ids of the ones that stand for them.
+    let mut existing: HashMap<String, String> = HashMap::new();
+    let first_new = store.sessions.len();
     for s in sessions {
-        if is_duplicate(store, &s) {
+        if let Some(found) = duplicate_of(store, &s) {
+            existing.insert(s.id, found.id.clone());
             report.duplicates += 1;
         } else {
             store.sessions.push(s);
             report.sessions += 1;
         }
     }
+    // A jump host that was skipped must still be used.
+    let relink = |jump: &mut Option<String>| {
+        if let Some(id) = jump.as_ref().and_then(|j| existing.get(j)) {
+            *jump = Some(id.clone());
+        }
+    };
+    store.sessions[first_new..].iter_mut().for_each(|s| relink(&mut s.jump_host));
+    folders.iter_mut().for_each(|f| relink(&mut f.jump_host));
     // Only keep folders that (transitively) contain something new.
     let tree = SessionStore {
         folders: folders.clone(),
@@ -465,6 +478,7 @@ pub fn import_json(store: &mut SessionStore, path: &Path) -> Result<ImportReport
             id: map[&f.id].clone(),
             parent: remap(&f.parent),
             jump_host: remap(&f.jump_host),
+            color: hex_color(&f.color),
             ..f.clone()
         })
         .collect();
@@ -476,6 +490,7 @@ pub fn import_json(store: &mut SessionStore, path: &Path) -> Result<ImportReport
             folder: remap(&s.folder),
             jump_host: remap(&s.jump_host),
             save_password: false,
+            color: hex_color(&s.color),
             ..s.clone()
         })
         .collect();
@@ -484,7 +499,7 @@ pub fn import_json(store: &mut SessionStore, path: &Path) -> Result<ImportReport
     // computer or listen on the network as soon as such a session is opened.
     let review: Vec<String> = sessions
         .iter()
-        .filter(|s| !is_duplicate(store, s) && acts_locally(s))
+        .filter(|s| duplicate_of(store, s).is_none() && acts_locally(s))
         .map(|s| format!("'{}'", s.display_name()))
         .collect();
     if !review.is_empty() {
@@ -499,6 +514,14 @@ pub fn import_json(store: &mut SessionStore, path: &Path) -> Result<ImportReport
     }
     merge(store, folders, sessions, &mut report);
     Ok(report)
+}
+
+/// The color if it is a plain `#rgb`/`#rrggbb` value, else none.
+fn hex_color(color: &str) -> String {
+    let plain = color.strip_prefix('#').is_some_and(|hex| {
+        matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    });
+    if plain { color.to_string() } else { String::new() }
 }
 
 /// Whether opening the session runs something chosen by the session on this
@@ -586,6 +609,39 @@ mod tests {
         assert!(!db.save_password);
         // Without the jump host the connection would be tried directly.
         assert_eq!(store.resolve(db).jump_host.as_deref(), Some(bastion.id.as_str()));
+    }
+
+    #[test]
+    fn json_links_to_a_jump_host_that_is_already_there() {
+        let export = r##"{
+            "folders": [{ "id": "f1", "name": "Behind the bastion", "jumpHost": "s1", "color": "#3fb950" }],
+            "sessions": [
+                { "id": "s1", "name": "bastion", "host": "bastion.example", "color": "red;background:url(x)" },
+                { "id": "s2", "name": "db", "host": "10.0.0.5", "folder": "f1" },
+                { "id": "s3", "name": "web", "host": "10.0.0.6", "jumpHost": "s1", "color": "#FFF" }
+            ]
+        }"##;
+        let path = std::env::temp_dir().join(format!("export-{}.json", new_id()));
+        std::fs::write(&path, export).unwrap();
+        let mut store = SessionStore::default();
+        store.sessions.push(Session {
+            id: "mine".into(),
+            name: "bastion".into(),
+            host: "bastion.example".into(),
+            ..Default::default()
+        });
+        let r = import_json(&mut store, &path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!((r.sessions, r.folders, r.duplicates), (2, 1, 1));
+        store.repair();
+
+        let find = |name: &str| store.sessions.iter().find(|s| s.name == name).unwrap();
+        assert_eq!(store.resolve(find("db")).jump_host.as_deref(), Some("mine"));
+        assert_eq!(find("web").jump_host.as_deref(), Some("mine"));
+        assert_eq!(find("web").color, "#FFF");
+        assert_eq!(store.folders[0].color, "#3fb950");
+        assert_eq!(hex_color("red;background:url(x)"), "");
+        assert_eq!(hex_color("#12345"), "");
     }
 
     #[test]
