@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.4.2 — 2026-12-22
+
+- Linux: the terminal no longer uses WebGL while WebKit's DMA-BUF renderer is off, which is the default of the app. WebGL is slower there and delayed typing. The WebGL setting is hidden in that case; start the app with `WEBKIT_DISABLE_DMABUF_RENDERER=0` to get it back.
+
 ## 0.4.1 — 2026-12-14
 
 - The host key question has no default button any more: the focus is on "Cancel", so an `Enter` typed while it appears does not accept the key.

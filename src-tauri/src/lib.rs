@@ -101,6 +101,15 @@ struct InitialState {
     paths: Paths,
     platform: &'static str,
     version: &'static str,
+    webgl: bool,
+}
+
+/// Whether the WebGL terminal renderer is worth using. Without DMA-BUF,
+/// WebKitGTK copies every WebGL frame back from the GPU, which delays typing;
+/// the DOM renderer is faster there. `dmabuf_off` is the value of
+/// WEBKIT_DISABLE_DMABUF_RENDERER, read the way WebKit reads it.
+fn webgl_is_fast(linux: bool, dmabuf_off: Option<&std::ffi::OsStr>) -> bool {
+    !linux || dmabuf_off.is_none_or(|v| v == "0")
 }
 
 #[tauri::command]
@@ -111,6 +120,10 @@ fn get_state(state: State<'_, AppState>) -> InitialState {
         paths: state.paths.clone(),
         platform: std::env::consts::OS,
         version: env!("CARGO_PKG_VERSION"),
+        webgl: webgl_is_fast(
+            cfg!(target_os = "linux"),
+            std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").as_deref(),
+        ),
     }
 }
 
@@ -689,4 +702,17 @@ pub fn run() {
             handle.state::<AppState>().conns.close_all();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::webgl_is_fast;
+
+    #[test]
+    fn webgl_needs_dmabuf_on_linux() {
+        assert!(!webgl_is_fast(true, Some("1".as_ref())));
+        assert!(webgl_is_fast(true, Some("0".as_ref())));
+        assert!(webgl_is_fast(true, None));
+        assert!(webgl_is_fast(false, Some("1".as_ref())));
+    }
 }

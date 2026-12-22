@@ -24,6 +24,8 @@ class AppState {
   paths!: Paths;
   platform = "linux";
   version = "";
+  /** False where WebGL is slower than the DOM renderer (WebKitGTK without DMA-BUF). */
+  webgl = true;
   /** Selected tree item: "s:<id>" / "f:<id>" (several with Ctrl/Shift). */
   selection: string[] = [];
   private listeners: Record<Topic, Listener[]> = {
@@ -38,6 +40,7 @@ class AppState {
     this.paths = s.paths;
     this.platform = s.platform;
     this.version = s.version;
+    this.webgl = s.webgl;
   }
 
   on(kind: Topic, l: Listener) {

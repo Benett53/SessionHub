@@ -616,7 +616,7 @@ export async function editSettings(initialPage = "appearance"): Promise<void> {
             field(t("Ask before pasting more than ... lines (0 = never)"), pasteWarn),
             confirmClose.el,
             bell.el,
-            gpu.el,
+            state.webgl ? gpu.el : null,
           ),
         ),
       },

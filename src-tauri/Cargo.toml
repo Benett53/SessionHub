@@ -1,6 +1,6 @@
 [package]
 name = "sessionhub"
-version = "0.4.1"
+version = "0.4.2"
 description = "SessionHub - cross-platform SSH / Telnet / Serial / Shell session manager"
 authors = ["SessionHub contributors"]
 edition = "2021"

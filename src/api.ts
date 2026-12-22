@@ -123,6 +123,7 @@ export interface InitialState {
   paths: Paths;
   platform: string;
   version: string;
+  webgl: boolean;
 }
 
 export interface PromptField {

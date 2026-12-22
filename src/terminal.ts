@@ -188,7 +188,8 @@ export class TerminalTab implements Tab {
   }
 
   private applyRenderer() {
-    if (state.settings.gpuRendering && !this.webgl) {
+    const wanted = state.settings.gpuRendering && state.webgl;
+    if (wanted && !this.webgl) {
       try {
         const webgl = new WebglAddon();
         webgl.onContextLoss(() => {
@@ -200,7 +201,7 @@ export class TerminalTab implements Tab {
       } catch {
         this.webgl = null; // no WebGL2 -> DOM renderer
       }
-    } else if (!state.settings.gpuRendering && this.webgl) {
+    } else if (!wanted && this.webgl) {
       this.webgl.dispose();
       this.webgl = null;
     }
