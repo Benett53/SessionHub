@@ -176,6 +176,12 @@ pub fn launch(s: &Session, password: Option<Secret>, settings: &Settings) -> Res
         })
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    for (name, value) in crate::child_env::changes() {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
+    }
     let mut child = cmd.spawn().with_context(|| format!("cannot start '{}'", argv[0]))?;
     if let Some(args) = stdin_args {
         if let Some(mut stdin) = child.stdin.take() {

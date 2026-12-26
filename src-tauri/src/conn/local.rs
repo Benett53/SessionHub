@@ -114,6 +114,12 @@ fn build_command(ctx: &Ctx) -> CommandBuilder {
         }
         c
     };
+    for (name, value) in crate::child_env::changes() {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        }
+    }
     cmd.env("TERM", &ctx.settings.term_type);
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "SessionHub");

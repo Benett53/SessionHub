@@ -96,6 +96,9 @@ async fn verify_host_key(host: &str, port: u16, key: &PublicKey, prompter: &Prom
     if status == HostKeyStatus::Known {
         return Ok(true);
     }
+    if status == HostKeyStatus::Revoked {
+        bail!("the host key of {host} is marked as revoked in known_hosts");
+    }
     let reply = prompter
         .ask(ConnEvent::HostKey {
             host: host.to_string(),

@@ -21,6 +21,8 @@ pub enum HostKeyStatus {
     Unknown,
     /// Keys are recorded for the host, but not this one.
     Changed,
+    /// The key is listed on an `@revoked` line.
+    Revoked,
 }
 
 pub fn default_path() -> Option<PathBuf> {
@@ -123,6 +125,17 @@ pub fn check(path: &Path, host: &str, port: u16, key: &PublicKey) -> HostKeyStat
         return HostKeyStatus::Unknown;
     };
     let pattern = host_pattern(host, port);
+    // A revocation wins over any other line, wherever it stands.
+    let revoked = content.lines().any(|line| {
+        line.trim()
+            .strip_prefix("@revoked")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .and_then(|rest| line_key(rest, &pattern))
+            .is_some_and(|k| k.key_data() == key.key_data())
+    });
+    if revoked {
+        return HostKeyStatus::Revoked;
+    }
     let mut changed = false;
     for line in content.lines() {
         if let Some(recorded) = line_key(line, &pattern) {
@@ -387,6 +400,24 @@ mod tests {
             learn(&path, host, 2222, &key(2)).unwrap();
             assert_eq!(check(&path, host, 2222, &key(2)), HostKeyStatus::Known);
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn revoked_keys_are_refused() {
+        let dir = std::env::temp_dir().join(format!("sh-kh-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("known_hosts");
+        learn(&path, "srv", 22, &key(1)).unwrap();
+        let known = fs::read_to_string(&path).unwrap();
+        let revoked = format!("@revoked {}", known.replacen("srv", "*", 1));
+        fs::write(&path, format!("{known}{revoked}")).unwrap();
+
+        assert_eq!(check(&path, "srv", 22, &key(1)), HostKeyStatus::Revoked);
+        assert_eq!(check(&path, "other", 22, &key(1)), HostKeyStatus::Revoked);
+        assert_eq!(check(&path, "srv", 22, &key(2)), HostKeyStatus::Changed);
+        // Recording a new key keeps the revocation.
+        learn(&path, "srv", 22, &key(2)).unwrap();
+        assert_eq!(check(&path, "srv", 22, &key(1)), HostKeyStatus::Revoked);
         fs::remove_dir_all(dir).unwrap();
     }
 

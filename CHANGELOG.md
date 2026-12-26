@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.3 — 2026-12-26
+
+- A host key listed on an `@revoked` line in `known_hosts` is refused.
+- SFTP: deleting a folder checks each subfolder again before entering it, so a link reported as a folder is not followed.
+- Linux: local shells and RDP/VNC viewers no longer inherit the AppImage variables or the WebKit setting of the app.
+
 ## 0.4.2 — 2026-12-22
 
 - Linux: the terminal no longer uses WebGL while WebKit's DMA-BUF renderer is off, which is the default of the app. WebGL is slower there and delayed typing. The WebGL setting is hidden in that case; start the app with `WEBKIT_DISABLE_DMABUF_RENDERER=0` to get it back.
