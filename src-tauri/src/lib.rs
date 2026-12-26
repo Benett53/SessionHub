@@ -1,3 +1,4 @@
+mod child_env;
 mod conn;
 mod external;
 mod importers;
@@ -619,6 +620,7 @@ pub fn run() {
         // Disabling it is the widely used, safe default; users can override.
         if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
             std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+            child_env::dmabuf_was_set();
         }
     }
 

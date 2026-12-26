@@ -224,7 +224,17 @@ impl SftpConn {
                     continue;
                 }
                 let child = join(&dir, &name);
-                if e.metadata().is_dir() && !e.metadata().is_symlink() {
+                // Descend only after asking for the entry itself: a server
+                // may list a link to a folder as a folder.
+                let is_dir = e.metadata().is_dir()
+                    && !e.metadata().is_symlink()
+                    && self
+                        .sftp
+                        .symlink_metadata(child.clone())
+                        .await
+                        .map_err(|e| anyhow!("{child}: {e}"))?
+                        .is_dir();
+                if is_dir {
                     stack.push((child, false));
                 } else {
                     self.sftp
