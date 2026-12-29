@@ -431,11 +431,12 @@ async fn sftp_download(
     id: String,
     remote: String,
     local: String,
+    mode: conn::sftp::DownloadMode,
     transfer: String,
     on_progress: Channel<conn::sftp::Progress>,
-) -> CmdResult<()> {
+) -> CmdResult<Option<String>> {
     let conn = state.conns.sftp(&id).map_err(err)?;
-    conn.download(&remote, std::path::Path::new(&local), &transfer, &on_progress)
+    conn.download(&remote, std::path::Path::new(&local), mode, &transfer, &on_progress)
         .await
         .map_err(err)
 }

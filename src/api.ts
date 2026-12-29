@@ -239,8 +239,8 @@ export const api = {
   sftpMkdir: (id: string, path: string) => invoke<void>("sftp_mkdir", { id, path }),
   sftpRename: (id: string, from: string, to: string) => invoke<void>("sftp_rename", { id, from, to }),
   sftpRemove: (id: string, path: string) => invoke<void>("sftp_remove", { id, path }),
-  sftpDownload: (id: string, remote: string, local: string, transfer: string, onProgress: Channel<Progress>) =>
-    invoke<void>("sftp_download", { id, remote, local, transfer, onProgress }),
+  sftpDownload: (id: string, remote: string, local: string, mode: "check" | "rename" | "overwrite", transfer: string, onProgress: Channel<Progress>) =>
+    invoke<string | null>("sftp_download", { id, remote, local, mode, transfer, onProgress }),
   sftpUpload: (id: string, local: string, remote: string, transfer: string, onProgress: Channel<Progress>) =>
     invoke<void>("sftp_upload", { id, local, remote, transfer, onProgress }),
   sftpCancel: (id: string, transfer: string) => invoke<void>("sftp_cancel", { id, transfer }),

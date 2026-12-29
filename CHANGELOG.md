@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.4 — 2026-12-30
+
+- SFTP batch operations keep the original folder and stop on reconnect.
+- Multi-file downloads ask before replacing a file, including when different remote names map to the same local name. Choose Skip, Keep both, or Overwrite.
+- Filtering the SFTP list deselects hidden entries.
+
 ## 0.4.3 — 2026-12-26
 
 - A host key listed on an `@revoked` line in `known_hosts` is refused.

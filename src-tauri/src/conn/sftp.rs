@@ -22,6 +22,44 @@ use super::{ConnCmd, ConnManager, Ctx};
 
 const CHUNK: usize = 256 * 1024;
 
+#[derive(Clone, Copy, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadMode {
+    Check,
+    Rename,
+    Overwrite,
+}
+
+// None asks the caller to resolve a conflict. Never replace a file based
+// solely on the existence check made before the transfer.
+fn finish_download(mut tmp: tempfile::TempPath, local: &Path, mode: DownloadMode) -> Result<Option<String>> {
+    if mode == DownloadMode::Overwrite {
+        tmp.persist(local)?;
+        return Ok(Some(local.to_string_lossy().into_owned()));
+    }
+    let mut target = local.to_owned();
+    for index in 1..=10000 {
+        match tmp.persist_noclobber(&target) {
+            Ok(()) => return Ok(Some(target.to_string_lossy().into_owned())),
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if mode == DownloadMode::Check {
+                    return Ok(None);
+                }
+                tmp = e.path;
+                let mut name = local.file_stem().context("missing file name")?.to_owned();
+                name.push(format!(" ({index})"));
+                if let Some(ext) = local.extension() {
+                    name.push(".");
+                    name.push(ext);
+                }
+                target.set_file_name(name);
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    bail!("no free download name for {}", local.display())
+}
+
 pub struct SftpConn {
     pub sftp: SftpSession,
     _handle: Arc<Handle<Client>>,
@@ -263,31 +301,30 @@ impl SftpConn {
         &self,
         remote: &str,
         local: &Path,
+        mode: DownloadMode,
         transfer: &str,
         progress: &Channel<Progress>,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         let cancelled = self.register(transfer);
         let result = async {
-            let total = self.sftp.metadata(remote).await.ok().and_then(|m| m.size).unwrap_or(0);
-            let mut src = self.sftp.open(remote).await.map_err(|e| anyhow!("{remote}: {e}"))?;
-            // Write to a temp file first: an aborted download never leaves a
-            // truncated file under the real name.
-            // The name is unique: `a.txt` and `a.pdf` may arrive at the same time.
-            let tmp = local.with_file_name(format!("{}.part", unique_name("download")));
-            let mut dst = tokio::fs::File::create(&tmp)
-                .await
-                .with_context(|| format!("cannot write {}", tmp.display()))?;
-            let copied = copy_with_progress(&mut src, &mut dst, total, &cancelled, progress).await;
-            drop(dst);
-            match copied {
-                Ok(()) => tokio::fs::rename(&tmp, local)
-                    .await
-                    .with_context(|| format!("cannot write {}", local.display())),
-                Err(e) => {
-                    let _ = tokio::fs::remove_file(&tmp).await;
-                    Err(e)
+            if mode == DownloadMode::Check {
+                match tokio::fs::symlink_metadata(local).await {
+                    Ok(_) => return Ok(None),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(e.into()),
                 }
             }
+            let total = self.sftp.metadata(remote).await.ok().and_then(|m| m.size).unwrap_or(0);
+            let mut src = self.sftp.open(remote).await.map_err(|e| anyhow!("{remote}: {e}"))?;
+            let (file, tmp) = tempfile::Builder::new()
+                .prefix(".sessionhub-download-")
+                .suffix(".part")
+                .tempfile_in(local.parent().context("missing download directory")?)?
+                .into_parts();
+            let mut dst = tokio::fs::File::from_std(file);
+            copy_with_progress(&mut src, &mut dst, total, &cancelled, progress).await?;
+            drop(dst);
+            finish_download(tmp, local, mode)
         }
         .await;
         self.cancel.lock().remove(transfer);
@@ -445,6 +482,30 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_conflict_at_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("report.txt");
+        let download = || {
+            let tmp = tempfile::NamedTempFile::new_in(dir.path()).unwrap().into_temp_path();
+            std::fs::write(&tmp, "new").unwrap();
+            tmp
+        };
+        let pending = download();
+        std::fs::write(&target, "old").unwrap();
+        assert_eq!(finish_download(pending, &target, DownloadMode::Check).unwrap(), None);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        std::fs::write(dir.path().join("report (1).txt"), "other").unwrap();
+        let renamed = finish_download(download(), &target, DownloadMode::Rename)
+            .unwrap()
+            .unwrap();
+        assert_eq!(Path::new(&renamed), dir.path().join("report (2).txt"));
+        assert_eq!(std::fs::read_to_string(renamed).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "old");
+        finish_download(download(), &target, DownloadMode::Overwrite).unwrap();
+        assert_eq!(std::fs::read_to_string(target).unwrap(), "new");
+    }
 
     #[test]
     fn modes_and_join() {

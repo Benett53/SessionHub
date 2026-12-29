@@ -1022,6 +1022,7 @@ mod sshd {
     #[tokio::test]
     #[ignore = "starts the system's sshd on 127.0.0.1"]
     async fn sshd_sftp_transfers_cancel_and_remove() {
+        use crate::conn::sftp::DownloadMode;
         let home = TestHome::new();
         let login_key = ed25519();
         let key_file = home.write_key("login_key", &login_key);
@@ -1045,10 +1046,28 @@ mod sshd {
             .await
             .unwrap();
         assert_eq!(std::fs::read(remote.join("data.bin")).unwrap(), data);
-        conn.download(&remote_path("data.bin"), &local.join("back.bin"), "t2", &quiet)
+        conn.download(
+            &remote_path("data.bin"),
+            &local.join("back.bin"),
+            DownloadMode::Check,
+            "t2",
+            &quiet,
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(local.join("back.bin")).unwrap(), data);
+
+        let conflict = conn
+            .download(
+                &remote_path("data.bin"),
+                &local.join("back.bin"),
+                DownloadMode::Check,
+                "conflict",
+                &quiet,
+            )
             .await
             .unwrap();
-        assert_eq!(std::fs::read(local.join("back.bin")).unwrap(), data);
+        assert_eq!(conflict, None);
 
         conn.mkdir(&remote_path("folder")).await.unwrap();
         std::os::unix::fs::symlink(remote.join("folder"), remote.join("link")).unwrap();
@@ -1098,6 +1117,7 @@ mod sshd {
             .download(
                 &remote_path("big.bin"),
                 &local.join("big2.bin"),
+                DownloadMode::Check,
                 "t4",
                 &cancel_on_progress("t4"),
             )

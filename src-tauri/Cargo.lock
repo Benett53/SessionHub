@@ -4935,7 +4935,7 @@ dependencies = [
 
 [[package]]
 name = "sessionhub"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -4964,6 +4964,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
+ "tempfile",
  "tokio",
  "ureq",
  "uuid",

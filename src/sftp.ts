@@ -9,7 +9,7 @@ import { notify } from "./notifications";
 import { authPrompt, hostKeyPrompt } from "./prompts";
 import { state } from "./state";
 import { nextTabKey, type Tab, type TabHost, type TabStatus } from "./tab";
-import { confirmDialog, contextMenu, h, promptDialog, SEP, type MenuItem } from "./ui";
+import { confirmDialog, contextMenu, h, modal, promptDialog, SEP, type MenuItem } from "./ui";
 import { localFileName } from "./util";
 
 export function formatSize(n: number): string {
@@ -92,6 +92,9 @@ export class SftpTab implements Tab {
       placeholder: t("Filter"),
       oninput: () => {
         this.filter = filterInput.value.trim().toLowerCase();
+        const visible = new Set(this.visible().map((entry) => entry.name));
+        for (const name of this.selected) if (!visible.has(name)) this.selected.delete(name);
+        this.anchor = null;
         this.renderList();
       },
     }) as HTMLInputElement;
@@ -289,10 +292,15 @@ export class SftpTab implements Tab {
 
   // ---------------------------------------------------------- listing ----
 
+  private listingRequest = 0;
+
   async load(path: string) {
     if (!this.connId || !this.connected) return;
     try {
-      const listing = await api.sftpList(this.connId, path);
+      const conn = this.connId;
+      const request = ++this.listingRequest;
+      const listing = await api.sftpList(conn, path);
+      if (conn !== this.connId || request !== this.listingRequest) return;
       this.path = listing.path;
       this.entries = listing.entries;
       this.selected.clear();
@@ -458,12 +466,13 @@ export class SftpTab implements Tab {
   // ------------------------------------------------------- operations ----
 
   private async mkdir() {
-    if (!this.connId) return;
+    const { connId, path } = this;
+    if (!connId) return;
     const name = await promptDialog(t("New folder"), t("Name"));
-    if (!name?.trim()) return;
+    if (this.connId !== connId || !name?.trim()) return;
     try {
-      await api.sftpMkdir(this.connId, joinRemote(this.path, name.trim()));
-      await this.load(this.path);
+      await api.sftpMkdir(connId, joinRemote(path, name.trim()));
+      if (this.connId === connId && this.path === path) await this.load(path);
     } catch (e) {
       notify("error", errorText(e), this.title, { toast: true });
     }
@@ -471,12 +480,13 @@ export class SftpTab implements Tab {
 
   private async rename() {
     const sel = this.selection();
-    if (!this.connId || sel.length !== 1) return;
+    const { connId, path } = this;
+    if (!connId || sel.length !== 1) return;
     const name = await promptDialog(t("Rename"), t("New name"), sel[0].name);
-    if (!name?.trim() || name === sel[0].name) return;
+    if (this.connId !== connId || !name?.trim() || name === sel[0].name) return;
     try {
-      await api.sftpRename(this.connId, joinRemote(this.path, sel[0].name), joinRemote(this.path, name.trim()));
-      await this.load(this.path);
+      await api.sftpRename(connId, joinRemote(path, sel[0].name), joinRemote(path, name.trim()));
+      if (this.connId === connId && this.path === path) await this.load(path);
     } catch (e) {
       notify("error", errorText(e), this.title, { toast: true });
     }
@@ -484,7 +494,8 @@ export class SftpTab implements Tab {
 
   private async remove() {
     const sel = this.selection();
-    if (!this.connId || !sel.length) return;
+    const { connId, path } = this;
+    if (!connId || !sel.length) return;
     const dirs = sel.filter((e) => e.isDir).length;
     const ok = await confirmDialog(
       t("Delete"),
@@ -496,19 +507,21 @@ export class SftpTab implements Tab {
     );
     if (!ok) return;
     for (const e of sel) {
+      if (this.connId !== connId) return;
       try {
-        await api.sftpRemove(this.connId, joinRemote(this.path, e.name));
+        await api.sftpRemove(connId, joinRemote(path, e.name));
       } catch (err) {
         notify("error", errorText(err), this.title, { toast: true });
         break;
       }
     }
-    await this.load(this.path);
+    if (this.connId === connId && this.path === path) await this.load(path);
   }
 
   private async download() {
     const files = this.selection().filter((e) => !e.isDir);
-    if (!this.connId || !files.length) return;
+    const { connId, path } = this;
+    if (!connId || !files.length) return;
     const windows = state.isWindows();
     const sep = windows ? "\\" : "/";
     let targets: [SftpEntry, string][];
@@ -523,28 +536,52 @@ export class SftpTab implements Tab {
       targets = files.map((f) => [f, `${dir.replace(/[\\/]+$/, "")}${sep}${localFileName(f.name, windows)}`]);
     }
     for (const [f, local] of targets) {
-      await this.transfer("down", f.name, (id, ch) => api.sftpDownload(this.connId!, joinRemote(this.path, f.name), local, id, ch));
+      if (this.connId !== connId) return;
+      const remote = joinRemote(path, f.name);
+      await this.transfer("down", f.name, async (id, ch) => {
+        // The native save dialog already confirms replacement for a single file.
+        const dest = await api.sftpDownload(connId, remote, local, files.length === 1 ? "overwrite" : "check", id, ch);
+        if (dest !== null) return dest;
+        if (this.connId !== connId) return null;
+        const mode = await modal<"skip" | "rename" | "overwrite">({
+          title: t("Download"),
+          body: h("p", { class: "pre" }, t("Downloading '{0}'. The destination already exists:", f.name), "\n", local),
+          buttons: [
+            { label: t("Skip"), value: "skip" },
+            { label: t("Keep both"), value: "rename" },
+            { label: t("Overwrite"), value: "overwrite", danger: true },
+          ],
+          cancelValue: "skip",
+        });
+        if (mode === "skip" || this.connId !== connId) return null;
+        return api.sftpDownload(connId, remote, local, mode, id, ch);
+      });
     }
   }
 
   private async upload() {
-    if (!this.connId) return;
+    const { connId, path } = this;
+    if (!connId) return;
+    const existing = new Set(this.entries.map((entry) => entry.name));
     const picked = await openFile({ title: t("Upload files ..."), multiple: true });
     const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
     if (!paths.length) return;
-    const dir = this.path;
     for (const local of paths) {
+      if (this.connId !== connId) return;
       const name = local.split(/[\\/]/).pop() || "upload";
-      if (this.entries.some((e) => e.name === name)) {
+      if (existing.has(name)) {
         const ok = await confirmDialog(t("Overwrite"), t("'{0}' already exists. Overwrite?", name), t("Overwrite"), true);
         if (!ok) continue;
       }
-      await this.transfer("up", name, (id, ch) => api.sftpUpload(this.connId!, local, joinRemote(dir, name), id, ch));
+      if (this.connId !== connId) return;
+      existing.add(name);
+      await this.transfer("up", name, (id, ch) => api.sftpUpload(connId, local, joinRemote(path, name), id, ch));
     }
-    if (this.path === dir) await this.load(dir);
+    if (this.connId === connId && this.path === path) await this.load(path);
   }
 
-  private async transfer(dir: "up" | "down", name: string, run: (id: string, ch: Channel<Progress>) => Promise<void>) {
+  private async transfer(dir: "up" | "down", name: string, run: (id: string, ch: Channel<Progress>) => Promise<void | string | null>) {
+    const connId = this.connId;
     const id = uid();
     const bar = h("div", { class: "progress-bar" }, h("div", { class: "progress-fill" }));
     const label = h("span", { class: "tr-label" }, name);
@@ -556,7 +593,7 @@ export class SftpTab implements Tab {
       label,
       bar,
       pct,
-      h("button", { class: "btn icon flat", title: t("Cancel"), onclick: () => this.connId && api.sftpCancel(this.connId, id) }, icon("close", 14)),
+      h("button", { class: "btn icon flat", title: t("Cancel"), onclick: () => connId && api.sftpCancel(connId, id) }, icon("close", 14)),
     );
     this.transfers.append(row);
     const ch = new Channel<Progress>();
@@ -566,8 +603,9 @@ export class SftpTab implements Tab {
       pct.textContent = `${Math.round(ratio * 100)}% · ${formatSize(p.done)}`;
     };
     try {
-      await run(id, ch);
-      notify("success", dir === "up" ? t("Uploaded {0}", name) : t("Downloaded {0}", name), this.title, { toast: true });
+      const saved = await run(id, ch);
+      if (saved === null) return;
+      notify("success", dir === "up" ? t("Uploaded {0}", name) : t("Downloaded {0}", saved || name), this.title, { toast: true });
     } catch (e) {
       notify("error", `${name}: ${errorText(e)}`, this.title, { toast: !/cancelled/.test(errorText(e)) });
     } finally {
